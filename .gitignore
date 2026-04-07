@@ -1,0 +1,16 @@
+# Python-specific
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.env
+
+# OS-specific
+.DS_Store
+Thumbs.db
+
+# AWS/Development specific
+.aws/
+.serverless/
+dist/
+node_modules/
