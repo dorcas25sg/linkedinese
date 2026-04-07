@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LinkedInese Generator</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #0077B5 0%, #014f79 100%);
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+
+        .container {
+            background: white;
+            border-radius: 20px;
+            box-shadow: 0 20px 40px rgba(0, 0, 0, 0.1);
+            padding: 40px;
+            max-width: 600px;
+            width: 100%;
+            text-align: center;
+        }
+
+        .title {
+            font-size: 2.5rem;
+            color: #2d3748;
+            margin-bottom: 10px;
+            background: linear-gradient(135deg, #0077B5, #014f79);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+
+        .subtitle {
+            font-size: 1.1rem;
+            color: #718096;
+            margin-bottom: 30px;
+        }
+
+        .input-section {
+            margin-bottom: 20px;
+        }
+
+        .input-wrapper {
+            position: relative;
+            margin-bottom: 15px;
+        }
+
+        .input-field {
+            width: 100%;
+            padding: 15px;
+            padding-right: 70px;
+            font-size: 1rem;
+            border: 2px solid #e2e8f0;
+            border-radius: 10px;
+            transition: border-color 0.3s ease;
+        }
+
+        .input-field:focus {
+            outline: none;
+            border-color: #0077B5;
+        }
+
+        .input-field::placeholder {
+            color: #a0aec0;
+        }
+
+        .char-counter {
+            position: absolute;
+            right: 15px;
+            top: 50%;
+            transform: translateY(-50%);
+            font-size: 0.85rem;
+            color: #718096;
+            pointer-events: none;
+        }
+
+        .char-counter.warning {
+            color: #f59e0b;
+        }
+
+        .char-counter.limit {
+            color: #ef4444;
+            font-weight: 600;
+        }
+
+        .divider {
+            display: flex;
+            align-items: center;
+            margin: 20px 0;
+            color: #718096;
+            font-size: 0.9rem;
+        }
+
+        .divider::before,
+        .divider::after {
+            content: '';
+            flex: 1;
+            border-bottom: 1px solid #e2e8f0;
+        }
+
+        .divider span {
+            padding: 0 10px;
+        }
+
+        .fact-box {
+            background: #f7fafc;
+            border-radius: 15px;
+            padding: 30px;
+            margin: 30px 0;
+            min-height: 120px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            text-align: left;
+        }
+
+        .original-text {
+            font-size: 0.95rem;
+            color: #718096;
+            margin-bottom: 15px;
+            font-style: italic;
+            width: 100%;
+        }
+
+        .original-text strong {
+            color: #2d3748;
+        }
+
+        .linkedinesed-label {
+            font-size: 0.9rem;
+            color: #0077B5;
+            font-weight: 600;
+            margin-bottom: 8px;
+            width: 100%;
+        }
+
+        .fact-text {
+            font-size: 1.2rem;
+            line-height: 1.6;
+            color: #2d3748;
+            width: 100%;
+        }
+
+        .fact-text strong {
+            font-weight: 700;
+            color: #0077B5;
+        }
+
+        .fact-text em {
+            font-style: italic;
+        }
+
+        .loading {
+            color: #0076b5;
+            font-style: italic;
+            text-align: center;
+        }
+
+        .generate-btn {
+            background: linear-gradient(135deg, #0076b5 0%, #014f79 100%);
+            color: white;
+            border: none;
+            padding: 15px 30px;
+            font-size: 1.1rem;
+            font-weight: 600;
+            border-radius: 50px;
+            cursor: pointer;
+            transition: transform 0.2s ease;
+            box-shadow: 0 4px 15px rgba(5, 22, 154, 0.4);
+            display: inline-block;
+            width: auto;
+            min-width: 200px;
+        }
+
+        .generate-btn:hover {
+            transform: translateY(-2px);
+        }
+
+        .generate-btn:disabled {
+            opacity: 0.7;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .rate-limit-notice {
+            background: #fef3c7;
+            border: 2px solid #f59e0b;
+            color: #92400e;
+            padding: 12px 20px;
+            border-radius: 10px;
+            margin: 15px 0;
+            font-size: 0.9rem;
+            display: none;
+        }
+
+        .rate-limit-notice.show {
+            display: block;
+        }
+
+        .requests-remaining {
+            background: #dbeafe;
+            color: #1e40af;
+            padding: 8px 15px;
+            border-radius: 8px;
+            margin: 15px 0;
+            font-size: 0.85rem;
+            display: none;
+        }
+
+        .requests-remaining.show {
+            display: block;
+        }
+
+        .tech-info {
+            margin-top: 30px;
+            padding-top: 20px;
+            border-top: 1px solid #e2e8f0;
+            font-size: 0.9rem;
+            color: #718096;
+        }
+
+        .error {
+            background: #fed7d7;
+            color: #c53030;
+            padding: 15px;
+            border-radius: 10px;
+            margin: 20px 0;
+        }
+
+        .rate-limit-error {
+            background: #fef3c7;
+            border: 2px solid #f59e0b;
+            color: #92400e;
+            padding: 20px;
+            border-radius: 10px;
+            margin: 20px 0;
+            font-size: 1.1rem;
+            font-weight: 600;
+        }
+
+        @media (max-width: 640px) {
+            .container {
+                padding: 30px 20px;
+            }
+            .title {
+                font-size: 2rem;
+            }
+            .fact-text {
+                font-size: 1.1rem;
+            }
+            .generate-btn {
+                min-width: 100%;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1 class="title">LinkedInese Generator</h1>
+        <p class="subtitle">Why speak plainly when you can speak LinkedInese</p>
+
+        <!-- Rate limit warning notice -->
+        <div class="rate-limit-notice" id="rateLimitNotice">
+            ⚠️ Only <strong id="remainingCount">3</strong> requests remaining today!
+        </div>
+
+        <!-- Requests remaining counter -->
+        <div class="requests-remaining" id="requestsRemaining">
+            <strong id="remainingDisplay">3</strong> requests remaining today
+        </div>
+
+        <div class="input-section">
+            <div class="input-wrapper">
+                <input 
+                    type="text" 
+                    class="input-field" 
+                    id="userInput" 
+                    placeholder="Enter your mundane statement (e.g., 'I made coffee this morning')"
+                    maxlength="100"
+                >
+                <span class="char-counter" id="charCounter">0/100</span>
+            </div>
+            
+            <button class="generate-btn" id="customBtn" onclick="getCustomFact()">
+                LinkedInese My Statement
+            </button>
+            
+            <div class="divider">
+                <span>OR</span>
+            </div>
+            
+            <button class="generate-btn" id="randomBtn" onclick="getRandomFact()">
+                Use Random Statement
+            </button>
+        </div>
+
+        <div class="fact-box" id="factBox" style="display: none;">
+            <div class="original-text" id="originalText"></div>
+            <div class="linkedinesed-label">LinkedInesed:</div>
+            <p class="fact-text" id="factText"></p>
+        </div>
+
+        <div class="tech-info">
+            The content above is AI-generated and may not reflect reality. I'm not responsible for any over-the-top claims, hallucinations, or unintended career advancements resulting from these posts.
+        </div>
+    </div>
+
+    <script>
+        const API_URL = 'REPLACE_WITH_YOUR_API_ENDPOINT';
+
+        // Character counter functionality
+        const userInput = document.getElementById('userInput');
+        const charCounter = document.getElementById('charCounter');
+
+        userInput.addEventListener('input', function() {
+            const length = this.value.length;
+            charCounter.textContent = `${length}/100`;
+            
+            // Change color based on usage
+            charCounter.classList.remove('warning', 'limit');
+            if (length >= 100) {
+                charCounter.classList.add('limit');
+            } else if (length >= 80) {
+                charCounter.classList.add('warning');
+            }
+        });
+
+        // Function to update remaining requests display
+        function updateRemainingRequests(remaining) {
+            const requestsRemaining = document.getElementById('requestsRemaining');
+            const remainingDisplay = document.getElementById('remainingDisplay');
+            const rateLimitNotice = document.getElementById('rateLimitNotice');
+            const remainingCount = document.getElementById('remainingCount');
+            
+            if (remaining !== undefined && remaining >= 0) {
+                // Show the counter
+                requestsRemaining.classList.add('show');
+                remainingDisplay.textContent = remaining;
+                
+                // Show warning if 2 or fewer requests remaining
+                if (remaining <= 2) {
+                    rateLimitNotice.classList.add('show');
+                    remainingCount.textContent = remaining;
+                } else {
+                    rateLimitNotice.classList.remove('show');
+                }
+            }
+        }
+
+        // Function to convert markdown formatting to HTML
+        function formatMarkdown(text) {
+            return text
+                .replace(/\*\*\*(.+?)\*\*\*/g, '<strong><em>$1</em></strong>')  // ***text*** (bold + italic)
+                .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')                // **text** (bold)
+                .replace(/\*(.+?)\*/g, '<em>$1</em>')                            // *text* (italic)
+                .replace(/\n/g, '<br>');                                         // line breaks
+        }
+
+        async function getFact(useCustom = false) {
+            const customBtn = document.getElementById('customBtn');
+            const randomBtn = document.getElementById('randomBtn');
+            const factText = document.getElementById('factText');
+            const factBox = document.getElementById('factBox');
+            const originalText = document.getElementById('originalText');
+            
+            const customStatement = userInput.value.trim();
+            
+            // Validate if custom button is clicked but no input
+            if (useCustom && !customStatement) {
+                alert('Please enter a statement first!');
+                return;
+            }
+            
+            // Show loading
+            customBtn.disabled = true;
+            randomBtn.disabled = true;
+            
+            if (useCustom) {
+                customBtn.textContent = 'LinkedInesing...';
+            } else {
+                randomBtn.textContent = 'LinkedInesing...';
+            }
+            
+            factBox.style.display = 'flex';
+            originalText.textContent = '';
+            factText.textContent = 'Generating your LinkedIn-worthy post...';
+            factText.className = 'fact-text loading';
+            
+            try {
+                // Build request body - only send statement if using custom
+                const requestBody = useCustom ? { statement: customStatement } : {};
+                
+                // Call your API
+                const response = await fetch(API_URL, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify(requestBody)
+                });
+                
+                const data = await response.json();
+                
+                // Check if rate limited (429 status)
+                if (response.status === 429) {
+                    factBox.style.display = 'flex';
+                    originalText.textContent = '';
+                    factText.innerHTML = `<div class="rate-limit-error">
+                        🚫 ${data.message || 'Daily limit reached. Please try again tomorrow!'}
+                        <br><br>
+                        <small>The service has reached its maximum of ${data.limit || 3} requests per day.</small>
+                    </div>`;
+                    factText.className = 'fact-text';
+                    
+                    // Update the counter to show 0 remaining
+                    updateRemainingRequests(0);
+                    
+                    // Disable buttons
+                    customBtn.disabled = true;
+                    randomBtn.disabled = true;
+                    customBtn.textContent = 'Daily Limit Reached';
+                    randomBtn.textContent = 'Daily Limit Reached';
+                    
+                    return;
+                }
+                
+                // Check for other errors
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+                
+                // Show the original and LinkedInesed version with formatting
+                originalText.innerHTML = `You said: <strong>"${data.original}"</strong>`;
+                factText.innerHTML = formatMarkdown(data.linkedinesed);
+                factText.className = 'fact-text';
+                
+                // Update remaining requests counter
+                if (data.requests_remaining !== undefined) {
+                    updateRemainingRequests(data.requests_remaining);
+                    console.log(`Requests remaining today: ${data.requests_remaining}`);
+                }
+                
+            } catch (error) {
+                // Show error
+                factBox.style.display = 'flex';
+                originalText.textContent = '';
+                factText.innerHTML = '<div class="error">Could not fetch a response. Please check your connection and try again!</div>';
+                console.error('Error:', error);
+            }
+            
+            // Reset buttons (only if not rate limited)
+            customBtn.disabled = false;
+            randomBtn.disabled = false;
+            customBtn.textContent = 'LinkedInese My Statement';
+            randomBtn.textContent = 'Use Random Statement';
+        }
+
+        function getCustomFact() {
+            getFact(true);
+        }
+
+        function getRandomFact() {
+            getFact(false);
+        }
+
+        // Allow Enter key to submit custom statement
+        userInput.addEventListener('keypress', function(e) {
+            if (e.key === 'Enter') {
+                getCustomFact();
+            }
+        });
+
+        // Check if API is configured
+        window.onload = function() {
+            if (API_URL.includes('YOUR-API-ID')) {
+                const factBox = document.getElementById('factBox');
+                const factText = document.getElementById('factText');
+                factBox.style.display = 'flex';
+                factText.innerHTML = 
+                    '<div class="error">Please update API_URL in the script with your actual API Gateway endpoint</div>';
+            }
+        };
+    </script>
+</body>
+</html>

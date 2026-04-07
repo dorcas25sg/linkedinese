@@ -1,0 +1,383 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'LinkedInese Generator - Complete serverless stack with Lambda, DynamoDB, API Gateway, and Bedrock Guardrails'
+
+Parameters:
+  DailyRateLimit:
+    Type: Number
+    Default: 10
+    Description: Maximum number of requests allowed per day globally
+  
+  GuardrailName:
+    Type: String
+    Default: LinkedIneseGuardrail
+    Description: Name for the Bedrock Guardrail
+
+Resources:
+  # DynamoDB Table for storing mundane statements
+  MundaneStatementsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: LinkedInese-MundaneStatements
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: Statement
+          AttributeType: S
+      KeySchema:
+        - AttributeName: Statement
+          KeyType: HASH
+      Tags:
+        - Key: Application
+          Value: LinkedIneseGenerator
+
+  # DynamoDB Table for rate limiting
+  RateLimitTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: LinkedIneseRateLimit
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: date
+          AttributeType: S
+      KeySchema:
+        - AttributeName: date
+          KeyType: HASH
+      TimeToLiveSpecification:
+        Enabled: true
+        AttributeName: ttl
+      Tags:
+        - Key: Application
+          Value: LinkedIneseGenerator
+
+  # IAM Role for Lambda
+  LambdaExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: LinkedInese-Lambda-Role
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: DynamoDBAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:Scan
+                Resource:
+                  - !GetAtt MundaneStatementsTable.Arn
+                  - !GetAtt RateLimitTable.Arn
+        - PolicyName: BedrockAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - bedrock:InvokeModel
+                Resource: !Sub 'arn:aws:bedrock:${AWS::Region}::foundation-model/amazon.nova-micro-v1:0'
+              - Effect: Allow
+                Action:
+                  - bedrock:ApplyGuardrail
+                Resource: !Sub 'arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:guardrail/*'
+
+  # Lambda Function
+  LinkedIneseLambda:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: LinkedInese-Generator
+      Runtime: python3.13
+      Handler: index.lambda_handler
+      Role: !GetAtt LambdaExecutionRole.Arn
+      Timeout: 30
+      MemorySize: 256
+      Environment:
+        Variables:
+          DAILY_LIMIT: !Ref DailyRateLimit
+          STATEMENTS_TABLE: !Ref MundaneStatementsTable
+          RATE_LIMIT_TABLE: !Ref RateLimitTable
+      Code:
+        ZipFile: |
+          import boto3
+          import random
+          import json
+          import os
+          from datetime import datetime, timezone, timedelta
+          from decimal import Decimal
+
+          dynamodb = boto3.resource("dynamodb")
+          statements_table = dynamodb.Table(os.environ['STATEMENTS_TABLE'])
+          rate_limit_table = dynamodb.Table(os.environ['RATE_LIMIT_TABLE'])
+
+          bedrock = boto3.client("bedrock-runtime")
+
+          # Configuration - will be set via environment variables
+          DAILY_LIMIT = int(os.environ.get('DAILY_LIMIT', 10))
+          
+          # NOTE: You need to update these after creating the guardrail
+          GUARDRAIL_ID = os.environ.get('GUARDRAIL_ID', '')
+          GUARDRAIL_VERSION = os.environ.get('GUARDRAIL_VERSION', '1')
+
+          def decimal_to_number(obj):
+              if isinstance(obj, Decimal):
+                  return int(obj) if obj % 1 == 0 else float(obj)
+              raise TypeError
+
+          def check_and_increment_rate_limit():
+              today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+              tomorrow_end = datetime.now(timezone.utc).replace(hour=23, minute=59, second=59) + timedelta(days=1)
+              ttl = int(tomorrow_end.timestamp())
+              
+              try:
+                  response = rate_limit_table.get_item(Key={"date": today})
+                  
+                  if "Item" in response:
+                      current_count = int(response["Item"].get("count", 0))
+                      
+                      if current_count >= DAILY_LIMIT:
+                          return False, current_count, DAILY_LIMIT
+                      
+                      rate_limit_table.update_item(
+                          Key={"date": today},
+                          UpdateExpression="SET #count = #count + :inc",
+                          ExpressionAttributeNames={"#count": "count"},
+                          ExpressionAttributeValues={":inc": 1}
+                      )
+                      return True, current_count + 1, DAILY_LIMIT
+                  else:
+                      rate_limit_table.put_item(
+                          Item={
+                              "date": today,
+                              "count": 1,
+                              "ttl": ttl
+                          }
+                      )
+                      return True, 1, DAILY_LIMIT
+                      
+              except Exception as e:
+                  print(f"Rate limit check error: {str(e)}")
+                  return True, 0, DAILY_LIMIT
+
+          def lambda_handler(event, context):
+              print(f"Received event: {json.dumps(event)}")
+              
+              cors_headers = {
+                  "Access-Control-Allow-Origin": "*",
+                  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+                  "Access-Control-Allow-Headers": "Content-Type, Authorization"
+              }
+
+              http_method = None
+              if "requestContext" in event and "http" in event.get("requestContext", {}):
+                  http_method = event["requestContext"]["http"].get("method")
+              elif "httpMethod" in event:
+                  http_method = event["httpMethod"]
+              elif "method" in event:
+                  http_method = event["method"]
+              
+              if http_method == "OPTIONS":
+                  return {
+                      "statusCode": 200,
+                      "headers": cors_headers,
+                      "body": json.dumps({"message": "CORS preflight OK"})
+                  }
+
+              allowed, current_count, limit = check_and_increment_rate_limit()
+              
+              if not allowed:
+                  return {
+                      "statusCode": 429,
+                      "headers": cors_headers,
+                      "body": json.dumps({
+                          "error": "Daily limit reached",
+                          "message": f"The service has reached its daily limit of {limit} requests. Please try again tomorrow!",
+                          "current_count": current_count,
+                          "limit": limit
+                      })
+                  }
+
+              try:
+                  body_str = event.get("body", "{}")
+                  if isinstance(body_str, str):
+                      body = json.loads(body_str) if body_str else {}
+                  else:
+                      body = body_str
+                      
+                  custom_statement = body.get("statement", "").strip()
+                  
+                  if custom_statement:
+                      original_statement = custom_statement
+                  else:
+                      response = statements_table.scan()
+                      items = response.get("Items", [])
+                      
+                      if not items:
+                          original_statement = "I woke up this morning."
+                      else:
+                          original_statement = random.choice(items)["Statement"]
+
+                  messages = [
+                      {
+                          "role": "user",
+                          "content": [
+                              {"text": f'''Create a cringey LinkedIn post from: "{original_statement}"
+                              Make it sound like corporate buzzword bingo with hashtags.
+                              Tone: Corporate inspirational, not poetic or fantasy-like. Think "hustle culture evangelist," not "fantasy novelist."
+                              Length: 3-4 sentences plus hashtags
+                              Must include: A dramatic framing of a mundane event, a "lesson learned" that's painfully obvious, at least 3 corporate buzzwords (e.g. leverage, synergy, circle back, granular, ecosystem, pivot, deep dive, optimize, resilient, grind), at least one humblebrag. Bold the corporate buzzwords.
+                              End with 3-5 overly enthusiastic hashtags
+                              Most importantly: The language should SOUND like actual LinkedIn posts — buzzword-heavy corporate speak, not flowery prose about "Morpheus" or "cosmic whispers"
+                              Bad example (too poetic): "In the dead of night, after a marathon of exhilarating revelry that saw me dance until the cosmos whispered its secrets..."
+                              Good example (corporate cringe): "They say the early bird catches the worm, but today the worm caught ME. After a team-building offsite that went a little too late, I made the strategic decision to prioritize recovery sleep over my usual 5 AM routine."
+                              Original statement: {original_statement}'''}
+                          ]
+                      }
+                  ]
+
+                  bedrock_body = {
+                      "messages": messages, 
+                      "inferenceConfig": {
+                          "maxTokens": 200, 
+                          "temperature": 0.8
+                      }
+                  }
+
+                  # Build invoke_model parameters
+                  invoke_params = {
+                      "modelId": "amazon.nova-micro-v1:0",
+                      "body": json.dumps(bedrock_body),
+                      "contentType": "application/json",
+                      "accept": "application/json"
+                  }
+                  
+                  # Only add guardrail if ID is set
+                  if GUARDRAIL_ID:
+                      invoke_params["guardrailIdentifier"] = GUARDRAIL_ID
+                      invoke_params["guardrailVersion"] = GUARDRAIL_VERSION
+
+                  resp = bedrock.invoke_model(**invoke_params)
+
+                  result = json.loads(resp["body"].read())
+                  linkedinesed_text = original_statement
+
+                  if result.get("amazon-bedrock-guardrailAction") == "INTERVENED":
+                      linkedinesed_text = "⚠️ Your input couldn't be processed as it contains content that isn't allowed. Please try a different statement!"
+                  elif "output" in result and "message" in result["output"]:
+                      for block in result["output"]["message"].get("content", []):
+                          if "text" in block:
+                              linkedinesed_text = block["text"].strip()
+                              break
+
+              except Exception as e:
+                  print(f"Error: {str(e)}")
+                  import traceback
+                  traceback.print_exc()
+                  original_statement = "Error occurred"
+                  linkedinesed_text = "Unable to generate LinkedIn post at this time."
+
+              return {
+                  "statusCode": 200,
+                  "headers": cors_headers,
+                  "body": json.dumps({
+                      "original": original_statement,
+                      "linkedinesed": linkedinesed_text,
+                      "requests_remaining": limit - current_count
+                  }, default=decimal_to_number)
+              }
+      Tags:
+        - Key: Application
+          Value: LinkedIneseGenerator
+
+  # API Gateway HTTP API
+  HttpApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: LinkedInese-API
+      ProtocolType: HTTP
+      CorsConfiguration:
+        AllowOrigins:
+          - '*'
+        AllowMethods:
+          - GET
+          - POST
+          - OPTIONS
+        AllowHeaders:
+          - Content-Type
+          - Authorization
+        MaxAge: 3600
+      Tags:
+        Application: LinkedIneseGenerator
+
+  # API Gateway Integration
+  ApiIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt LinkedIneseLambda.Arn
+      IntegrationMethod: POST
+      PayloadFormatVersion: '2.0'
+
+  # API Gateway Route
+  ApiRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: 'POST /funfact'
+      Target: !Sub 'integrations/${ApiIntegration}'
+
+  # API Gateway Stage
+  ApiStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref HttpApi
+      StageName: $default
+      AutoDeploy: true
+
+  # Lambda Permission for API Gateway
+  ApiInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref LinkedIneseLambda
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*/*'
+
+Outputs:
+  ApiEndpoint:
+    Description: API Gateway endpoint URL
+    Value: !Sub 'https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com/funfact'
+    Export:
+      Name: LinkedInese-API-Endpoint
+
+  MundaneStatementsTableName:
+    Description: Name of the MundaneStatements DynamoDB table
+    Value: !Ref MundaneStatementsTable
+
+  RateLimitTableName:
+    Description: Name of the Rate Limit DynamoDB table
+    Value: !Ref RateLimitTable
+
+  LambdaFunctionName:
+    Description: Name of the Lambda function
+    Value: !Ref LinkedIneseLambda
+
+  LambdaFunctionArn:
+    Description: ARN of the Lambda function
+    Value: !GetAtt LinkedIneseLambda.Arn
+
+  NextSteps:
+    Description: What to do after stack creation
+    Value: |
+      1. Create Bedrock Guardrail in the console
+      2. Update Lambda environment variables with GUARDRAIL_ID and GUARDRAIL_VERSION
+      3. Import data into LinkedInese-MundaneStatements table
+      4. Update Amplify frontend with the new API endpoint
